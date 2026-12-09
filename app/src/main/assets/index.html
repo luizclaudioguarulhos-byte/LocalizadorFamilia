@@ -1,0 +1,724 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Localizador Família</title>
+<link rel="stylesheet" href="leaflet.css">
+<script src="firebase-app-compat.js"></script>
+<script src="firebase-auth-compat.js"></script>
+<script src="firebase-firestore-compat.js"></script>
+<script src="leaflet.js"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: #f2f4f2; color: #222; }
+  #app { display: flex; flex-direction: column; height: 100%; }
+  header { background: #2E7D32; color: #fff; padding: 10px 12px; display: flex; align-items: center; gap: 10px; }
+  header h1 { font-size: 18px; flex: 1; }
+  #circleBadge { background: rgba(255,255,255,.2); border-radius: 20px; padding: 5px 10px; font-size: 13px; font-weight: 700; letter-spacing: 1px; }
+  #privacyBar { background: #E8F5E9; color: #1B5E20; font-size: 12px; padding: 6px 12px; text-align: center; }
+  #map { flex: 1; min-height: 260px; z-index: 1; }
+  #statusLine { background: #fff; border-top: 1px solid #ddd; padding: 6px 12px; font-size: 12px; color: #555; display: flex; justify-content: space-between; }
+  #statusLine .on { color: #2E7D32; font-weight: 700; }
+  #statusLine .off { color: #C62828; font-weight: 700; }
+  nav.tabs { display: flex; background: #fff; border-top: 1px solid #ddd; }
+  nav.tabs button { flex: 1; padding: 10px 2px; border: 0; background: #fff; font-size: 13px; color: #555; border-top: 3px solid transparent; }
+  nav.tabs button.active { color: #2E7D32; font-weight: 700; border-top-color: #2E7D32; }
+  .panel { display: none; background: #fff; max-height: 42%; overflow-y: auto; padding: 10px 12px 16px; border-top: 1px solid #ddd; }
+  .panel.active { display: block; }
+  .panel h2 { font-size: 15px; margin: 4px 0 10px; color: #2E7D32; }
+  .card { border: 1px solid #e0e0e0; border-radius: 10px; padding: 10px; margin-bottom: 8px; background: #fafafa; }
+  .card .row { display: flex; align-items: center; gap: 8px; }
+  .dot { width: 14px; height: 14px; border-radius: 50%; flex: none; border: 2px solid #fff; box-shadow: 0 0 0 1px #ccc; }
+  .name { font-weight: 700; flex: 1; }
+  .meta { font-size: 12px; color: #666; }
+  .btn { display: inline-block; border: 0; border-radius: 8px; padding: 9px 14px; font-size: 14px; font-weight: 700; cursor: pointer; }
+  .btn-green { background: #2E7D32; color: #fff; }
+  .btn-red { background: #C62828; color: #fff; }
+  .btn-gray { background: #eee; color: #333; }
+  .btn-block { width: 100%; margin-top: 8px; }
+  input[type=text], input[type=tel], input[type=number], select { width: 100%; padding: 10px; font-size: 15px; border: 1px solid #ccc; border-radius: 8px; margin: 4px 0 10px; }
+  label { font-size: 13px; font-weight: 700; color: #444; }
+  #sosBtn { position: absolute; right: 12px; bottom: 12px; z-index: 500; background: #C62828; color: #fff; border: 0; border-radius: 50%; width: 64px; height: 64px; font-size: 15px; font-weight: 800; box-shadow: 0 3px 10px rgba(0,0,0,.35); }
+  #mapWrap { position: relative; flex: 1; display: flex; min-height: 260px; }
+  .pin { display: flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); border: 2px solid #fff; box-shadow: 0 2px 6px rgba(0,0,0,.4); color: #fff; font-weight: 800; font-size: 13px; }
+  .pin span { transform: rotate(45deg); }
+  .pin.me { outline: 3px solid #fff; box-shadow: 0 0 0 3px #2E7D32, 0 2px 6px rgba(0,0,0,.4); }
+  .alert-sos { border-left: 5px solid #C62828; }
+  .alert-arrival { border-left: 5px solid #2E7D32; }
+  .alert-departure { border-left: 5px solid #F9A825; }
+  .muted { color: #777; font-size: 13px; }
+  /* Telas de entrada / erro */
+  .overlay { position: fixed; inset: 0; background: #f2f4f2; z-index: 1000; overflow-y: auto; padding: 24px 18px; }
+  .overlay .box { max-width: 420px; margin: 0 auto; background: #fff; border-radius: 14px; padding: 22px; box-shadow: 0 4px 18px rgba(0,0,0,.12); }
+  .overlay h1 { color: #2E7D32; font-size: 22px; margin-bottom: 6px; text-align: center; }
+  .overlay p { font-size: 14px; color: #555; margin-bottom: 12px; line-height: 1.45; }
+  .overlay .logo { font-size: 46px; text-align: center; }
+  #errBox { display: none; }
+  #errBox code { background: #f5f5f5; padding: 2px 6px; border-radius: 4px; font-size: 12px; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div id="app" class="hidden">
+  <header>
+    <h1>📍 Localizador Família</h1>
+    <span id="circleBadge" title="Toque para copiar o código">------</span>
+  </header>
+  <div id="privacyBar">🔒 Sua localização é compartilhada <b>somente</b> com quem está neste círculo. Ninguém de fora vê você.</div>
+  <div id="mapWrap">
+    <div id="map"></div>
+    <button id="sosBtn" title="Enviar alerta de SOS">SOS</button>
+  </div>
+  <div id="statusLine"><span id="connStatus">Conectando…</span><span id="shareStatus"></span></div>
+  <nav class="tabs">
+    <button data-tab="members" class="active">👨‍👩‍👧 Membros</button>
+    <button data-tab="places">📌 Lugares</button>
+    <button data-tab="alerts">🔔 Alertas <span id="alertCount"></span></button>
+    <button data-tab="settings">⚙️ Ajustes</button>
+  </nav>
+  <section id="tab-members" class="panel active">
+    <h2>Membros do círculo</h2>
+    <div id="membersList"><p class="muted">Carregando membros…</p></div>
+  </section>
+  <section id="tab-places" class="panel">
+    <h2>Lugares (chegada e saída)</h2>
+    <p class="muted" style="margin-bottom:8px">Toque em “Adicionar lugar” e depois toque no mapa para marcar o local, ou busque pelo endereço.</p>
+    <button class="btn btn-green" id="addPlaceBtn">＋ Adicionar lugar</button>
+    <div id="addPlaceForm" class="hidden" style="margin-top:10px">
+      <label>Nome do lugar</label>
+      <input type="text" id="placeName" placeholder="Ex.: Casa, Escola, Trabalho">
+      <label>Raio do lugar (metros)</label>
+      <select id="placeRadius"><option value="100">100 m</option><option value="200" selected>200 m</option><option value="500">500 m</option></select>
+      <label>Ou buscar endereço</label>
+      <input type="text" id="placeSearch" placeholder="Rua, número, cidade">
+      <button class="btn btn-gray" id="placeSearchBtn">Buscar endereço</button>
+      <div id="placeSearchResults"></div>
+      <p class="muted" id="placeHint">Agora toque no mapa para marcar o lugar.</p>
+      <button class="btn btn-green btn-block" id="placeSaveBtn">Salvar lugar</button>
+      <button class="btn btn-gray btn-block" id="placeCancelBtn">Cancelar</button>
+    </div>
+    <div id="placesList" style="margin-top:10px"></div>
+  </section>
+  <section id="tab-alerts" class="panel">
+    <h2>Alertas</h2>
+    <div id="alertsList"><p class="muted">Nenhum alerta ainda.</p></div>
+  </section>
+  <section id="tab-settings" class="panel">
+    <h2>Ajustes</h2>
+    <div class="card">
+      <label>Seu nome no círculo</label>
+      <input type="text" id="myNameInput" maxlength="30">
+      <button class="btn btn-green" id="saveNameBtn">Salvar nome</button>
+    </div>
+    <div class="card">
+      <label>Contato de emergência (para o SOS por SMS)</label>
+      <input type="tel" id="emergencyInput" placeholder="Ex.: 11999998888">
+      <button class="btn btn-green" id="saveEmergencyBtn">Salvar contato</button>
+      <p class="muted">O SOS envia um alerta no app e abre o SMS pronto para este número.</p>
+    </div>
+    <div class="card">
+      <label>Compartilhamento de localização</label>
+      <p class="muted" id="sharingStateText"></p>
+      <button class="btn btn-red btn-block" id="stopSharingBtn">⏸ Parar de compartilhar</button>
+      <button class="btn btn-green btn-block hidden" id="resumeSharingBtn">▶ Voltar a compartilhar</button>
+    </div>
+    <div class="card">
+      <label>Trilha no mapa</label>
+      <p class="muted">Mostra por onde cada membro passou hoje.</p>
+      <button class="btn btn-gray btn-block" id="toggleTrailBtn">Mostrar/ocultar trilhas</button>
+    </div>
+    <div class="card">
+      <button class="btn btn-red btn-block" id="leaveCircleBtn">Sair do círculo</button>
+      <p class="muted">Você para de compartilhar e some do mapa da família.</p>
+    </div>
+    <p class="muted" style="text-align:center">Localizador Família 1.0 • Círculo: <span id="settingsCircleCode">—</span></p>
+  </section>
+</div>
+
+<!-- Tela de entrada: nome + criar/entrar no círculo -->
+<div id="onboarding" class="overlay hidden">
+  <div class="box">
+    <div class="logo">📍</div>
+    <h1>Localizador Família</h1>
+    <p>Veja onde está a sua família no mapa, receba avisos de chegada e saída e use o botão SOS em emergência. Sua localização só é vista por quem está no mesmo círculo que você.</p>
+    <label>Seu nome</label>
+    <input type="text" id="obName" placeholder="Ex.: Luiz" maxlength="30">
+    <button class="btn btn-green btn-block" id="createCircleBtn">Criar um círculo da família</button>
+    <p class="muted" style="text-align:center; margin: 10px 0 4px;">— ou —</p>
+    <label>Código do círculo (6 letras/números)</label>
+    <input type="text" id="obCode" placeholder="Ex.: K7M2Q9" maxlength="6" style="text-transform: uppercase;">
+    <button class="btn btn-gray btn-block" id="joinCircleBtn">Entrar no círculo</button>
+    <p class="muted" id="obError" style="color:#C62828"></p>
+  </div>
+</div>
+
+<!-- Tela de erro do Firebase -->
+<div id="errBox" class="overlay">
+  <div class="box">
+    <div class="logo">⚠️</div>
+    <h1>Não foi possível conectar</h1>
+    <p id="errText">O app não conseguiu entrar no serviço de localização.</p>
+    <p class="muted">O mais comum é o login anônimo estar desligado no Firebase. No console do Firebase, projeto <code>gen-lang-client-0587340261</code>, vá em <b>Authentication → Sign-in method</b> e ative <b>Anônimo</b>. Depois crie o banco <b>Cloud Firestore</b> e publique as regras do arquivo <code>firestore.rules</code>.</p>
+    <button class="btn btn-green btn-block" onclick="location.reload()">Tentar de novo</button>
+  </div>
+</div>
+<script>
+"use strict";
+/* ================= Configuração do Firebase ================= */
+/* Projeto existente do Luiz (mesmo do VeloRota). Login anônimo: não
+   precisa de Google Sign-In nem de SHA-1. No console do Firebase é
+   preciso ativar "Anônimo" (Authentication > Sign-in method) e criar
+   o Cloud Firestore. */
+var FIREBASE_CONFIG = {
+  apiKey: "AIzaSyCLSd45-450-EtAawDI1BGtI3cQ5YVGJNE",
+  authDomain: "gen-lang-client-0587340261.firebaseapp.com",
+  projectId: "gen-lang-client-0587340261",
+  storageBucket: "gen-lang-client-0587340261.firebasestorage.app",
+  messagingSenderId: "1064519539709",
+  appId: "1:1064519539709:android:d7753407e2d5dd25295794"
+};
+/* Banco do Firestore deste projeto (nomeado, ver firebase.json do
+   VeloRota). Se o console tiver o banco "(default)", troque por "(default)". */
+var FIRESTORE_DB_ID = "ai-studio-android-velorota-0bfca220-2a69-44f5-8630-b068d7fd30da";
+
+var LS = {
+  get: function(k) { try { return localStorage.getItem("lf_" + k); } catch (e) { return null; } },
+  set: function(k, v) { try { localStorage.setItem("lf_" + k, v); } catch (e) {} },
+  del: function(k) { try { localStorage.removeItem("lf_" + k); } catch (e) {} }
+};
+
+var PALETTE = ["#2E7D32","#1565C0","#EF6C00","#6A1B9A","#C62828","#00838F","#F9A825","#5D4037","#AD1457","#33691E"];
+function colorFor(uid) {
+  var h = 0;
+  for (var i = 0; i < uid.length; i++) h = (h * 31 + uid.charCodeAt(i)) >>> 0;
+  return PALETTE[h % PALETTE.length];
+}
+function initials(name) { return (name || "?").trim().charAt(0).toUpperCase(); }
+function fmtTime(ts) {
+  if (!ts) return "agora mesmo";
+  var d = new Date(ts), diff = Date.now() - d.getTime();
+  if (diff < 60000) return "agora mesmo";
+  if (diff < 3600000) return "há " + Math.floor(diff / 60000) + " min";
+  return d.toLocaleDateString("pt-BR") + " " + d.toLocaleTimeString("pt-BR", {hour: "2-digit", minute: "2-digit"});
+}
+function haversine(a, b, c, d) {
+  var R = 6371000, p1 = a * Math.PI / 180, p2 = c * Math.PI / 180;
+  var dp = (c - a) * Math.PI / 180, dl = (d - b) * Math.PI / 180;
+  var h = Math.sin(dp / 2) * Math.sin(dp / 2) + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) * Math.sin(dl / 2);
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+function genCode() {
+  var chars = "ABCDEFGHJKMNPQRSTUVWXYZ23456789", out = "";
+  for (var i = 0; i < 6; i++) out += chars.charAt(Math.floor(Math.random() * chars.length));
+  return out;
+}
+function el(id) { return document.getElementById(id); }
+function showError(msg) {
+  el("errText").textContent = msg;
+  el("errBox").style.display = "block";
+  el("onboarding").classList.add("hidden");
+  el("app").classList.add("hidden");
+}
+
+/* ================= Estado ================= */
+var db = null, auth = null, uid = null;
+var myName = LS.get("name") || "", circleCode = LS.get("circle") || "";
+var sharing = true, watchId = null, map = null, myMarker = null;
+var markers = {}, trails = {}, trailLines = {}, placeCircles = {};
+var members = {}, locations = {}, places = {};
+var lastWrite = 0, lastPos = null, trailOn = true, addingPlace = null;
+var unsubs = [];
+
+function col(path) { return db.collection(path); }
+function circleDoc() { return db.collection("circles").doc(circleCode); }
+
+/* ================= Mapa ================= */
+function initMap() {
+  map = L.map("map", { zoomControl: true }).setView([-23.4545, -46.5333], 13);
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 19, attribution: "© OpenStreetMap"
+  }).addTo(map);
+  map.on("click", function (e) {
+    if (addingPlace) {
+      addingPlace.lat = e.latlng.lat; addingPlace.lng = e.latlng.lng;
+      el("placeHint").textContent = "Local marcado: " + e.latlng.lat.toFixed(5) + ", " + e.latlng.lng.toFixed(5) + ". Confira o nome e salve.";
+      if (addingPlace.marker) map.removeLayer(addingPlace.marker);
+      addingPlace.marker = L.marker(e.latlng).addTo(map);
+    }
+  });
+}
+function memberIcon(member, isMe) {
+  var color = member.color || colorFor(member.uid || "");
+  return L.divIcon({
+    className: "", iconSize: [30, 30], iconAnchor: [15, 30],
+    html: '<div class="pin' + (isMe ? " me" : "") + '" style="background:' + color + '"><span>' + initials(member.name) + "</span></div>"
+  });
+}
+function upsertMarker(memberUid) {
+  var m = members[memberUid], loc = locations[memberUid];
+  if (!m || !loc || !map) return;
+  var isMe = memberUid === uid;
+  var popup = "<b>" + escapeHtml(m.name) + (isMe ? " (você)" : "") + "</b><br>" +
+    "Bateria: " + (loc.battery != null ? loc.battery + "%" : "—") + "<br>" +
+    "Atualizado: " + fmtTime(loc.updatedAtMs) + "<br>" +
+    '<a href="https://www.google.com/maps/dir/?api=1&destination=' + loc.lat + "," + loc.lng + '">Navegar até aqui ↗</a>';
+  if (markers[memberUid]) {
+    markers[memberUid].setLatLng([loc.lat, loc.lng]).setIcon(memberIcon(m, isMe)).bindPopup(popup);
+  } else {
+    markers[memberUid] = L.marker([loc.lat, loc.lng], { icon: memberIcon(m, isMe) }).addTo(map).bindPopup(popup);
+  }
+  if (isMe && !myMarker) { myMarker = markers[memberUid]; map.setView([loc.lat, loc.lng], 15); }
+}
+function removeMarker(memberUid) {
+  if (markers[memberUid]) { map.removeLayer(markers[memberUid]); delete markers[memberUid]; }
+  if (trailLines[memberUid]) { map.removeLayer(trailLines[memberUid]); delete trailLines[memberUid]; }
+}
+function drawTrail(memberUid) {
+  if (trailLines[memberUid]) map.removeLayer(trailLines[memberUid]);
+  var pts = (trails[memberUid] || []).map(function (p) { return [p.lat, p.lng]; });
+  if (trailOn && pts.length > 1) {
+    trailLines[memberUid] = L.polyline(pts, {
+      color: (members[memberUid] && members[memberUid].color) || "#666",
+      weight: 3, opacity: 0.6
+    }).addTo(map);
+  }
+}
+function escapeHtml(s) {
+  return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+    return {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c];
+  });
+}
+
+/* ================= Firebase ================= */
+function initFirebase() {
+  try {
+    var app = firebase.initializeApp(FIREBASE_CONFIG);
+    auth = firebase.auth();
+    try { db = firebase.firestore(app, FIRESTORE_DB_ID); }
+    catch (e) { db = firebase.firestore(app); }
+  } catch (e) {
+    showError("Falha ao iniciar o Firebase: " + e.message);
+    return;
+  }
+  auth.onAuthStateChanged(function (user) {
+    if (user) { uid = user.uid; afterAuth(); }
+    else {
+      auth.signInAnonymously().catch(function (e) {
+        showError("Não consegui entrar anonimamente (" + e.code + "). Ative o login Anônimo no console do Firebase (Authentication > Sign-in method).");
+      });
+    }
+  });
+  auth.signInAnonymously().catch(function (e) {
+    if (e.code === "auth/operation-not-allowed") {
+      showError("O login anônimo está desligado. No console do Firebase, projeto gen-lang-client-0587340261, ative Anônimo em Authentication > Sign-in method.");
+    }
+  });
+}
+
+function afterAuth() {
+  if (!circleCode || !myName) { showOnboarding(); return; }
+  startApp();
+}
+
+function showOnboarding() {
+  el("app").classList.add("hidden");
+  el("onboarding").classList.remove("hidden");
+  el("obName").value = myName || "";
+}
+
+function joinCircle(code, name) {
+  el("obError").textContent = "";
+  var ref = db.collection("circles").doc(code);
+  return ref.get().then(function (snap) {
+    if (!snap.exists) throw new Error("Círculo não encontrado. Confira o código.");
+    return ensureMember(code, name);
+  });
+}
+function createCircle(name) {
+  var code = genCode();
+  var ref = db.collection("circles").doc(code);
+  return ref.set({
+    name: "Família " + name, createdBy: uid,
+    createdAt: firebase.firestore.FieldValue.serverTimestamp()
+  }).then(function () { return ensureMember(code, name); });
+}
+function ensureMember(code, name) {
+  circleCode = code; myName = name;
+  LS.set("circle", code); LS.set("name", name);
+  var ref = db.collection("circles").doc(code).collection("members").doc(uid);
+  return ref.set({
+    name: name, color: colorFor(uid), sharing: true,
+    joinedAt: firebase.firestore.FieldValue.serverTimestamp(),
+    lastSeen: Date.now()
+  }, { merge: true }).then(function () { startApp(); });
+}
+
+/* ================= App principal ================= */
+function startApp() {
+  el("onboarding").classList.add("hidden");
+  el("errBox").style.display = "none";
+  el("app").classList.remove("hidden");
+  el("circleBadge").textContent = circleCode;
+  el("settingsCircleCode").textContent = circleCode;
+  el("myNameInput").value = myName;
+  el("emergencyInput").value = LS.get("emergency") || "";
+  if (!map) initMap();
+  updateSharingUI();
+  subscribeAll();
+  startWatching();
+  try { if (window.AndroidBridge) AndroidBridge.startSharing(); } catch (e) {}
+  setInterval(refreshMembersList, 30000);
+}
+
+function subscribeAll() {
+  unsubs.forEach(function (u) { try { u(); } catch (e) {} });
+  unsubs = [];
+  var base = circleDoc();
+  unsubs.push(base.collection("members").onSnapshot(function (snap) {
+    el("connStatus").innerHTML = '<span class="on">● Conectado</span>';
+    snap.docChanges().forEach(function (ch) {
+      var id = ch.doc.id;
+      if (ch.type === "removed") { delete members[id]; removeMarker(id); }
+      else members[id] = Object.assign({ uid: id }, ch.doc.data());
+    });
+    Object.keys(members).forEach(upsertMarker);
+    refreshMembersList();
+  }, onSyncError));
+  unsubs.push(base.collection("locations").onSnapshot(function (snap) {
+    snap.docChanges().forEach(function (ch) {
+      var id = ch.doc.id;
+      if (ch.type === "removed") { delete locations[id]; removeMarker(id); }
+      else locations[id] = ch.doc.data();
+    });
+    Object.keys(locations).forEach(upsertMarker);
+    refreshMembersList();
+  }, onSyncError));
+  unsubs.push(base.collection("places").onSnapshot(function (snap) {
+    snap.docChanges().forEach(function (ch) {
+      var id = ch.doc.id;
+      if (ch.type === "removed") {
+        delete places[id];
+        if (placeCircles[id]) { map.removeLayer(placeCircles[id]); delete placeCircles[id]; }
+      } else places[id] = Object.assign({ id: id }, ch.doc.data());
+    });
+    drawPlaces();
+    refreshPlacesList();
+  }, onSyncError));
+  unsubs.push(base.collection("trails").onSnapshot(function (snap) {
+    snap.docChanges().forEach(function (ch) {
+      var id = ch.doc.id;
+      if (ch.type === "removed") { delete trails[id]; }
+      else trails[id] = (ch.doc.data().points || []).slice(-100);
+    });
+    Object.keys(trails).forEach(drawTrail);
+  }, onSyncError));
+  unsubs.push(base.collection("alerts").orderBy("createdAt", "desc").limit(30).onSnapshot(function (snap) {
+    renderAlerts(snap.docs.map(function (d) { return Object.assign({ id: d.id }, d.data()); }));
+  }, onSyncError));
+}
+function onSyncError(e) {
+  el("connStatus").innerHTML = '<span class="off">● Sem conexão (' + (e.code || "erro") + ")</span>";
+  if (e.code === "permission-denied") {
+    showError("Sem permissão no banco de dados. No console do Firebase, publique as regras do arquivo firestore.rules em Cloud Firestore > Regras.");
+  }
+}
+
+/* ================= Localização própria ================= */
+function startWatching() {
+  if (!navigator.geolocation || watchId !== null) return;
+  watchId = navigator.geolocation.watchPosition(function (pos) {
+    handleOwnLocation(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy || 0, pos.timestamp);
+  }, function () {}, { enableHighAccuracy: true, maximumAge: 10000, timeout: 30000 });
+}
+window.__nativeLocation = function (lat, lng, acc, time) {
+  handleOwnLocation(lat, lng, acc, time);
+};
+function currentBattery() {
+  try {
+    if (window.AndroidBridge && typeof AndroidBridge.getBatteryLevel === "function") {
+      var b = AndroidBridge.getBatteryLevel();
+      if (b >= 0 && b <= 100) return b;
+    }
+  } catch (e) {}
+  return null;
+}
+function handleOwnLocation(lat, lng, acc, time) {
+  if (!sharing || !uid || !circleCode || !db) return;
+  lastPos = { lat: lat, lng: lng, acc: acc, time: time };
+  var now = Date.now();
+  var moved = !locations[uid] || haversine(locations[uid].lat, locations[uid].lng, lat, lng) > 25;
+  if (now - lastWrite < 10000 && !moved) return;
+  lastWrite = now;
+  var battery = currentBattery();
+  circleDoc().collection("locations").doc(uid).set({
+    lat: lat, lng: lng, accuracy: acc || 0, battery: battery,
+    updatedAt: firebase.firestore.FieldValue.serverTimestamp(), updatedAtMs: now
+  }, { merge: true });
+  circleDoc().collection("members").doc(uid).set({ lastSeen: now, sharing: true }, { merge: true });
+  appendTrail(lat, lng, now);
+  checkGeofences(lat, lng);
+  if (navigator.getBattery) {
+    navigator.getBattery().then(function (b) {
+      circleDoc().collection("locations").doc(uid).set({ battery: Math.round(b.level * 100) }, { merge: true });
+    }).catch(function () {});
+  }
+}
+function appendTrail(lat, lng, now) {
+  var pts = trails[uid] || [];
+  var last = pts[pts.length - 1];
+  if (last && haversine(last.lat, last.lng, lat, lng) < 50 && now - last.ts < 120000) return;
+  pts.push({ lat: lat, lng: lng, ts: now });
+  pts = pts.slice(-100);
+  trails[uid] = pts;
+  circleDoc().collection("trails").doc(uid).set({ points: pts }, { merge: true });
+  drawTrail(uid);
+}
+
+/* ================= Lugares e cercas virtuais ================= */
+function drawPlaces() {
+  Object.keys(placeCircles).forEach(function (id) {
+    if (!places[id]) { map.removeLayer(placeCircles[id]); delete placeCircles[id]; }
+  });
+  Object.keys(places).forEach(function (id) {
+    var p = places[id];
+    if (placeCircles[id]) { placeCircles[id].setLatLng([p.lat, p.lng]).setRadius(p.radius); return; }
+    placeCircles[id] = L.circle([p.lat, p.lng], {
+      radius: p.radius, color: "#2E7D32", fillColor: "#2E7D32", fillOpacity: 0.15
+    }).addTo(map).bindPopup("<b>" + escapeHtml(p.name) + "</b><br>Raio: " + p.radius + " m");
+  });
+}
+function checkGeofences(lat, lng) {
+  Object.keys(places).forEach(function (id) {
+    var p = places[id];
+    var inside = haversine(lat, lng, p.lat, p.lng) <= p.radius;
+    var key = "gf_" + id, prev = LS.get(key);
+    var state = inside ? "in" : "out";
+    if (prev && prev !== state) {
+      circleDoc().collection("alerts").add({
+        type: inside ? "arrival" : "departure",
+        memberUid: uid, memberName: myName, placeName: p.name,
+        lat: lat, lng: lng, createdAt: firebase.firestore.FieldValue.serverTimestamp()
+      });
+    }
+    LS.set(key, state);
+  });
+}
+function refreshPlacesList() {
+  var html = "";
+  Object.keys(places).forEach(function (id) {
+    var p = places[id];
+    html += '<div class="card"><div class="row"><span class="dot" style="background:#2E7D32"></span>' +
+      '<span class="name">' + escapeHtml(p.name) + '</span><span class="meta">' + p.radius + " m</span>" +
+      '<button class="btn btn-gray" data-del-place="' + id + '">Excluir</button></div></div>';
+  });
+  el("placesList").innerHTML = html || '<p class="muted">Nenhum lugar ainda. Adicione a casa, a escola ou o trabalho.</p>';
+  document.querySelectorAll("[data-del-place]").forEach(function (b) {
+    b.onclick = function () { circleDoc().collection("places").doc(b.getAttribute("data-del-place")).delete(); };
+  });
+}
+
+/* ================= Membros e alertas ================= */
+function refreshMembersList() {
+  var html = "";
+  var ids = Object.keys(members).sort(function (a, b) {
+    if (a === uid) return -1; if (b === uid) return 1;
+    return String(members[a].name).localeCompare(String(members[b].name), "pt-BR");
+  });
+  ids.forEach(function (id) {
+    var m = members[id], loc = locations[id];
+    var online = loc && (Date.now() - (loc.updatedAtMs || 0) < 900000);
+    html += '<div class="card"><div class="row"><span class="dot" style="background:' + (m.color || "#888") + '"></span>' +
+      '<span class="name">' + escapeHtml(m.name) + (id === uid ? " (você)" : "") + "</span>" +
+      '<span class="meta">' + (m.sharing === false ? "⏸ pausado" : (online ? "● online" : "○ offline")) + "</span></div>" +
+      '<div class="row" style="margin-top:6px"><span class="meta">🔋 ' + (loc && loc.battery != null ? loc.battery + "%" : "—") +
+      " &nbsp;•&nbsp; " + (loc ? fmtTime(loc.updatedAtMs) : "sem localização ainda") + "</span>" +
+      (loc ? '<button class="btn btn-gray" data-center="' + id + '">Ver no mapa</button>' : "") + "</div></div>";
+  });
+  el("membersList").innerHTML = html || '<p class="muted">Só você por aqui. Compartilhe o código do círculo com a família.</p>';
+  document.querySelectorAll("[data-center]").forEach(function (b) {
+    b.onclick = function () {
+      var loc = locations[b.getAttribute("data-center")];
+      if (loc && map) { map.setView([loc.lat, loc.lng], 16); if (markers[b.getAttribute("data-center")]) markers[b.getAttribute("data-center")].openPopup(); }
+    };
+  });
+}
+function renderAlerts(list) {
+  el("alertCount").textContent = list.length ? "(" + list.length + ")" : "";
+  if (!list.length) { el("alertsList").innerHTML = "<p class='muted'>Nenhum alerta ainda.</p>"; return; }
+  var html = "";
+  list.forEach(function (a) {
+    var cls = a.type === "sos" ? "alert-sos" : (a.type === "arrival" ? "alert-arrival" : "alert-departure");
+    var icon = a.type === "sos" ? "🆘" : (a.type === "arrival" ? "🏠" : "🚶");
+    var text = a.type === "sos" ? "pediu SOCORRO!" :
+      (a.type === "arrival" ? "chegou em " + a.placeName : "saiu de " + a.placeName);
+    var when = a.createdAt && a.createdAt.toDate ? a.createdAt.toDate().getTime() : Date.now();
+    html += '<div class="card ' + cls + '"><div class="row"><span>' + icon + "</span>" +
+      '<span class="name">' + escapeHtml(a.memberName) + " " + escapeHtml(text) + "</span></div>" +
+      '<p class="meta">' + fmtTime(when) +
+      (a.lat ? ' &nbsp;•&nbsp; <a href="https://www.google.com/maps/dir/?api=1&destination=' + a.lat + "," + a.lng + '">Ver local ↗</a>' : "") +
+      "</p></div>";
+  });
+  el("alertsList").innerHTML = html;
+}
+
+/* ================= SOS ================= */
+function sendSos() {
+  if (!uid || !circleCode || !db) return;
+  var pos = lastPos || (locations[uid] ? { lat: locations[uid].lat, lng: locations[uid].lng } : null);
+  if (!pos) { alert("Ainda não temos a sua localização. Aguarde o GPS e tente de novo."); return; }
+  if (!confirm("Enviar alerta de SOS para a família?")) return;
+  circleDoc().collection("alerts").add({
+    type: "sos", memberUid: uid, memberName: myName, placeName: "",
+    lat: pos.lat, lng: pos.lng, createdAt: firebase.firestore.FieldValue.serverTimestamp()
+  });
+  var contact = LS.get("emergency") || "";
+  if (!contact) {
+    alert("SOS enviado para a família! Cadastre um contato de emergência em Ajustes para também avisar por SMS.");
+    return;
+  }
+  var body = "SOS! " + myName + " precisa de ajuda. Última localização: https://www.google.com/maps?q=" + pos.lat + "," + pos.lng;
+  window.location.href = "sms:" + contact.replace(/\D/g, "") + "?body=" + encodeURIComponent(body);
+}
+
+/* ================= Compartilhamento ================= */
+function updateSharingUI() {
+  el("shareStatus").innerHTML = sharing ?
+    '<span class="on">● Compartilhando</span>' : '<span class="off">● Pausado</span>';
+  el("sharingStateText").textContent = sharing ?
+    "Sua localização está sendo compartilhada com o círculo " + circleCode + "." :
+    "Pausado: a família vê a sua última posição, sem atualizações.";
+  el("stopSharingBtn").classList.toggle("hidden", !sharing);
+  el("resumeSharingBtn").classList.toggle("hidden", sharing);
+}
+function stopSharing() {
+  sharing = false;
+  try { if (window.AndroidBridge) AndroidBridge.stopSharing(); } catch (e) {}
+  if (watchId !== null) { try { navigator.geolocation.clearWatch(watchId); } catch (e) {} watchId = null; }
+  if (uid && db) circleDoc().collection("members").doc(uid).set({ sharing: false }, { merge: true });
+  updateSharingUI();
+}
+function resumeSharing() {
+  sharing = true;
+  try { if (window.AndroidBridge) AndroidBridge.startSharing(); } catch (e) {}
+  startWatching();
+  if (uid && db) circleDoc().collection("members").doc(uid).set({ sharing: true, lastSeen: Date.now() }, { merge: true });
+  updateSharingUI();
+}
+
+/* ================= Interface ================= */
+document.querySelectorAll("nav.tabs button").forEach(function (b) {
+  b.onclick = function () {
+    document.querySelectorAll("nav.tabs button").forEach(function (x) { x.classList.remove("active"); });
+    document.querySelectorAll(".panel").forEach(function (x) { x.classList.remove("active"); });
+    b.classList.add("active");
+    el("tab-" + b.getAttribute("data-tab")).classList.add("active");
+  };
+});
+el("circleBadge").onclick = function () {
+  var code = circleCode;
+  function done() { alert("Código do círculo copiado: " + code + "\nEnvie para a família entrar no app."); }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(code).then(done, function () { alert("Código do círculo: " + code); });
+  } else alert("Código do círculo: " + code);
+};
+el("sosBtn").onclick = sendSos;
+el("createCircleBtn").onclick = function () {
+  var name = el("obName").value.trim();
+  if (!name) { el("obError").textContent = "Digite o seu nome primeiro."; return; }
+  el("obError").textContent = "Criando círculo…";
+  createCircle(name).catch(function (e) { el("obError").textContent = "Erro: " + e.message; });
+};
+el("joinCircleBtn").onclick = function () {
+  var name = el("obName").value.trim();
+  var code = el("obCode").value.trim().toUpperCase();
+  if (!name) { el("obError").textContent = "Digite o seu nome primeiro."; return; }
+  if (code.length !== 6) { el("obError").textContent = "O código tem 6 letras/números."; return; }
+  el("obError").textContent = "Entrando no círculo…";
+  joinCircle(code, name).catch(function (e) { el("obError").textContent = "Erro: " + e.message; });
+};
+el("saveNameBtn").onclick = function () {
+  var name = el("myNameInput").value.trim();
+  if (!name) return;
+  myName = name; LS.set("name", name);
+  if (uid && db) circleDoc().collection("members").doc(uid).set({ name: name }, { merge: true });
+  alert("Nome salvo.");
+};
+el("saveEmergencyBtn").onclick = function () {
+  var v = el("emergencyInput").value.trim();
+  LS.set("emergency", v);
+  alert(v ? "Contato de emergência salvo." : "Contato removido.");
+};
+el("stopSharingBtn").onclick = stopSharing;
+el("resumeSharingBtn").onclick = resumeSharing;
+el("toggleTrailBtn").onclick = function () {
+  trailOn = !trailOn;
+  Object.keys(trails).forEach(drawTrail);
+};
+el("leaveCircleBtn").onclick = function () {
+  if (!confirm("Sair do círculo? Você vai parar de compartilhar e sumir do mapa da família.")) return;
+  stopSharing();
+  if (uid && db) {
+    circleDoc().collection("members").doc(uid).delete();
+    circleDoc().collection("locations").doc(uid).delete();
+    circleDoc().collection("trails").doc(uid).delete();
+  }
+  LS.del("circle"); LS.del("name");
+  setTimeout(function () { location.reload(); }, 500);
+};
+el("addPlaceBtn").onclick = function () {
+  el("addPlaceForm").classList.remove("hidden");
+  addingPlace = {};
+  el("placeHint").textContent = "Agora toque no mapa para marcar o lugar.";
+};
+el("placeCancelBtn").onclick = function () {
+  el("addPlaceForm").classList.add("hidden");
+  if (addingPlace && addingPlace.marker) map.removeLayer(addingPlace.marker);
+  addingPlace = null;
+};
+el("placeSearchBtn").onclick = function () {
+  var q = el("placeSearch").value.trim();
+  if (!q) return;
+  el("placeSearchResults").innerHTML = "<p class='muted'>Buscando…</p>";
+  fetch("https://nominatim.openstreetmap.org/search?format=json&limit=5&countrycodes=br&accept-language=pt-BR&q=" + encodeURIComponent(q))
+    .then(function (r) { return r.json(); })
+    .then(function (res) {
+      if (!res.length) { el("placeSearchResults").innerHTML = "<p class='muted'>Nada encontrado.</p>"; return; }
+      el("placeSearchResults").innerHTML = res.map(function (r, i) {
+        return '<div class="card" data-geo="' + i + '" style="cursor:pointer">' + escapeHtml(r.display_name) + "</div>";
+      }).join("");
+      document.querySelectorAll("[data-geo]").forEach(function (d) {
+        d.onclick = function () {
+          var r = res[parseInt(d.getAttribute("data-geo"), 10)];
+          addingPlace = { lat: parseFloat(r.lat), lng: parseFloat(r.lon) };
+          if (addingPlace.marker) map.removeLayer(addingPlace.marker);
+          addingPlace.marker = L.marker([addingPlace.lat, addingPlace.lng]).addTo(map);
+          map.setView([addingPlace.lat, addingPlace.lng], 16);
+          el("placeHint").textContent = "Endereço marcado no mapa. Confira o nome e salve.";
+          if (!el("placeName").value) el("placeName").value = (r.display_name || "").split(",")[0];
+        };
+      });
+    })
+    .catch(function () { el("placeSearchResults").innerHTML = "<p class='muted'>Falha na busca. Verifique a internet.</p>"; });
+};
+el("placeSaveBtn").onclick = function () {
+  var name = el("placeName").value.trim();
+  var radius = parseInt(el("placeRadius").value, 10);
+  if (!name) { alert("Dê um nome ao lugar."); return; }
+  if (!addingPlace || addingPlace.lat == null) { alert("Toque no mapa para marcar o lugar, ou busque o endereço."); return; }
+  circleDoc().collection("places").add({
+    name: name, lat: addingPlace.lat, lng: addingPlace.lng, radius: radius,
+    createdBy: uid, createdAt: firebase.firestore.FieldValue.serverTimestamp()
+  }).then(function () {
+    el("addPlaceForm").classList.add("hidden");
+    el("placeName").value = ""; el("placeSearch").value = ""; el("placeSearchResults").innerHTML = "";
+    if (addingPlace.marker) map.removeLayer(addingPlace.marker);
+    addingPlace = null;
+  });
+};
+
+/* ================= Início ================= */
+initFirebase();
+</script>
+</body>
+</html>
