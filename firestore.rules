@@ -1,0 +1,69 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Segurança: por padrão, nada é permitido.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // O usuário é membro do círculo quando existe um documento
+    // /circles/{code}/members/{seu uid}.
+    function isMember(code) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/circles/$(code)/members/$(request.auth.uid));
+    }
+
+    // --- Círculos ---
+    match /circles/{code} {
+      // Qualquer usuário logado (anônimo) pode criar um círculo.
+      allow create: if isSignedIn();
+      // Só membros leem os dados do círculo.
+      allow get: if isMember(code);
+      allow update, delete: if false;
+
+      // --- Membros do círculo ---
+      match /members/{uid} {
+        // Ler a lista de membros: só quem é membro.
+        allow read: if isMember(code);
+        // Criar o próprio registro de membro (entrar no círculo):
+        // o uid do documento tem que ser o seu uid.
+        allow create: if isSignedIn() && request.auth.uid == uid;
+        // Atualizar/sair: só o próprio registro.
+        allow update, delete: if isSignedIn() && request.auth.uid == uid;
+      }
+
+      // --- Localizações (posição de cada membro) ---
+      match /locations/{uid} {
+        allow read: if isMember(code);
+        allow create, update: if isSignedIn() && request.auth.uid == uid;
+        allow delete: if isSignedIn() && request.auth.uid == uid;
+      }
+
+      // --- Trilhas (histórico de posições) ---
+      match /trails/{uid} {
+        allow read: if isMember(code);
+        allow create, update: if isSignedIn() && request.auth.uid == uid;
+        allow delete: if isSignedIn() && request.auth.uid == uid;
+      }
+
+      // --- Lugares (casa, escola, trabalho...) ---
+      match /places/{placeId} {
+        allow read: if isMember(code);
+        allow create: if isMember(code);
+        allow update, delete: if isMember(code);
+      }
+
+      // --- Alertas (chegada, saída, SOS) ---
+      match /alerts/{alertId} {
+        allow read: if isMember(code);
+        allow create: if isMember(code);
+        allow update, delete: if false;
+      }
+    }
+  }
+}
