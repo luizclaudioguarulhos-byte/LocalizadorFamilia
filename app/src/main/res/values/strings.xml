@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Localizador Família</string>
+    <string name="sharing_notification_title">Localizador Família</string>
+    <string name="sharing_notification_text">Compartilhando localização com a família</string>
+    <string name="sharing_channel_name">Compartilhamento de localização</string>
+    <string name="sharing_channel_desc">Aviso de que a localização está sendo compartilhada com o círculo da família</string>
+</resources>

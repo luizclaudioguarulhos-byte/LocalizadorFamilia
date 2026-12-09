@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- IMPORTANTE: a Activity estende AppCompatActivity, por isso o tema
+         PRECISA herdar de Theme.AppCompat. Um tema de plataforma
+         (android:Theme.Material...) faz o app fechar ao abrir. -->
+    <style name="Theme.LocalizadorFamilia" parent="Theme.AppCompat.Light.NoActionBar">
+        <item name="android:statusBarColor">#1B5E20</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>
