@@ -5,10 +5,18 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Localizador Família</title>
 <link rel="stylesheet" href="leaflet.css">
-<script src="firebase-app-compat.js"></script>
-<script src="firebase-auth-compat.js"></script>
-<script src="firebase-firestore-compat.js"></script>
 <script src="leaflet.js"></script>
+<script>
+/* Se o módulo do Firebase não carregar (sem internet), mostra o erro. */
+window.__lfTimer = setTimeout(function () {
+  if (!window.__lfReady) {
+    var b = document.getElementById("errBox");
+    var t = document.getElementById("errText");
+    if (t) t.textContent = "O app não conseguiu carregar. Verifique a internet e toque em Tentar de novo.";
+    if (b) b.style.display = "block";
+  }
+}, 12000);
+</script>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { height: 100%; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: #f2f4f2; color: #222; }
@@ -163,13 +171,19 @@
     <button class="btn btn-green btn-block" onclick="location.reload()">Tentar de novo</button>
   </div>
 </div>
-<script>
-"use strict";
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { getFirestore, doc, collection, getDoc, setDoc, deleteDoc, addDoc, onSnapshot, query, orderBy, limit, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+window.__lfReady = true;
 /* ================= Configuração do Firebase ================= */
 /* Projeto existente do Luiz (mesmo do VeloRota). Login anônimo: não
    precisa de Google Sign-In nem de SHA-1. No console do Firebase é
    preciso ativar "Anônimo" (Authentication > Sign-in method) e criar
-   o Cloud Firestore. */
+   o Cloud Firestore.
+   IMPORTANTE: usa o SDK MODULAR (não o compat), porque o compat
+   ignora o nome do banco e fala com o banco "(default)", que não
+   existe neste projeto — foi isso que travava a criação do círculo. */
 var FIREBASE_CONFIG = {
   apiKey: "AIzaSyCLSd45-450-EtAawDI1BGtI3cQ5YVGJNE",
   authDomain: "gen-lang-client-0587340261.firebaseapp.com",
@@ -230,8 +244,7 @@ var members = {}, locations = {}, places = {};
 var lastWrite = 0, lastPos = null, trailOn = true, addingPlace = null;
 var unsubs = [];
 
-function col(path) { return db.collection(path); }
-function circleDoc() { return db.collection("circles").doc(circleCode); }
+function circleDoc() { return doc(db, "circles", circleCode); }
 
 /* ================= Mapa ================= */
 function initMap() {
@@ -293,23 +306,22 @@ function escapeHtml(s) {
 /* ================= Firebase ================= */
 function initFirebase() {
   try {
-    var app = firebase.initializeApp(FIREBASE_CONFIG);
-    auth = firebase.auth();
-    try { db = firebase.firestore(app, FIRESTORE_DB_ID); }
-    catch (e) { db = firebase.firestore(app); }
+    var app = initializeApp(FIREBASE_CONFIG);
+    auth = getAuth(app);
+    db = getFirestore(app, FIRESTORE_DB_ID);
   } catch (e) {
     showError("Falha ao iniciar o Firebase: " + e.message);
     return;
   }
-  auth.onAuthStateChanged(function (user) {
+  onAuthStateChanged(auth, function (user) {
     if (user) { uid = user.uid; afterAuth(); }
     else {
-      auth.signInAnonymously().catch(function (e) {
+      signInAnonymously(auth).catch(function (e) {
         showError("Não consegui entrar anonimamente (" + e.code + "). Ative o login Anônimo no console do Firebase (Authentication > Sign-in method).");
       });
     }
   });
-  auth.signInAnonymously().catch(function (e) {
+  signInAnonymously(auth).catch(function (e) {
     if (e.code === "auth/operation-not-allowed") {
       showError("O login anônimo está desligado. No console do Firebase, projeto gen-lang-client-0587340261, ative Anônimo em Authentication > Sign-in method.");
     }
@@ -329,27 +341,27 @@ function showOnboarding() {
 
 function joinCircle(code, name) {
   el("obError").textContent = "";
-  var ref = db.collection("circles").doc(code);
-  return ref.get().then(function (snap) {
-    if (!snap.exists) throw new Error("Círculo não encontrado. Confira o código.");
+  var ref = doc(db, "circles", code);
+  return getDoc(ref).then(function (snap) {
+    if (!snap.exists()) throw new Error("Círculo não encontrado. Confira o código.");
     return ensureMember(code, name);
   });
 }
 function createCircle(name) {
   var code = genCode();
-  var ref = db.collection("circles").doc(code);
-  return ref.set({
+  var ref = doc(db, "circles", code);
+  return setDoc(ref, {
     name: "Família " + name, createdBy: uid,
-    createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    createdAt: serverTimestamp()
   }).then(function () { return ensureMember(code, name); });
 }
 function ensureMember(code, name) {
   circleCode = code; myName = name;
   LS.set("circle", code); LS.set("name", name);
-  var ref = db.collection("circles").doc(code).collection("members").doc(uid);
-  return ref.set({
+  var ref = doc(db, "circles", code, "members", uid);
+  return setDoc(ref, {
     name: name, color: colorFor(uid), sharing: true,
-    joinedAt: firebase.firestore.FieldValue.serverTimestamp(),
+    joinedAt: serverTimestamp(),
     lastSeen: Date.now()
   }, { merge: true }).then(function () { startApp(); });
 }
@@ -375,7 +387,7 @@ function subscribeAll() {
   unsubs.forEach(function (u) { try { u(); } catch (e) {} });
   unsubs = [];
   var base = circleDoc();
-  unsubs.push(base.collection("members").onSnapshot(function (snap) {
+  unsubs.push(onSnapshot(collection(base, "members"), function (snap) {
     el("connStatus").innerHTML = '<span class="on">● Conectado</span>';
     snap.docChanges().forEach(function (ch) {
       var id = ch.doc.id;
@@ -385,7 +397,7 @@ function subscribeAll() {
     Object.keys(members).forEach(upsertMarker);
     refreshMembersList();
   }, onSyncError));
-  unsubs.push(base.collection("locations").onSnapshot(function (snap) {
+  unsubs.push(onSnapshot(collection(base, "locations"), function (snap) {
     snap.docChanges().forEach(function (ch) {
       var id = ch.doc.id;
       if (ch.type === "removed") { delete locations[id]; removeMarker(id); }
@@ -394,7 +406,7 @@ function subscribeAll() {
     Object.keys(locations).forEach(upsertMarker);
     refreshMembersList();
   }, onSyncError));
-  unsubs.push(base.collection("places").onSnapshot(function (snap) {
+  unsubs.push(onSnapshot(collection(base, "places"), function (snap) {
     snap.docChanges().forEach(function (ch) {
       var id = ch.doc.id;
       if (ch.type === "removed") {
@@ -405,7 +417,7 @@ function subscribeAll() {
     drawPlaces();
     refreshPlacesList();
   }, onSyncError));
-  unsubs.push(base.collection("trails").onSnapshot(function (snap) {
+  unsubs.push(onSnapshot(collection(base, "trails"), function (snap) {
     snap.docChanges().forEach(function (ch) {
       var id = ch.doc.id;
       if (ch.type === "removed") { delete trails[id]; }
@@ -413,7 +425,7 @@ function subscribeAll() {
     });
     Object.keys(trails).forEach(drawTrail);
   }, onSyncError));
-  unsubs.push(base.collection("alerts").orderBy("createdAt", "desc").limit(30).onSnapshot(function (snap) {
+  unsubs.push(onSnapshot(query(collection(base, "alerts"), orderBy("createdAt", "desc"), limit(30)), function (snap) {
     renderAlerts(snap.docs.map(function (d) { return Object.assign({ id: d.id }, d.data()); }));
   }, onSyncError));
 }
@@ -451,16 +463,16 @@ function handleOwnLocation(lat, lng, acc, time) {
   if (now - lastWrite < 10000 && !moved) return;
   lastWrite = now;
   var battery = currentBattery();
-  circleDoc().collection("locations").doc(uid).set({
+  setDoc(doc(circleDoc(), "locations", uid), {
     lat: lat, lng: lng, accuracy: acc || 0, battery: battery,
-    updatedAt: firebase.firestore.FieldValue.serverTimestamp(), updatedAtMs: now
+    updatedAt: serverTimestamp(), updatedAtMs: now
   }, { merge: true });
-  circleDoc().collection("members").doc(uid).set({ lastSeen: now, sharing: true }, { merge: true });
+  setDoc(doc(circleDoc(), "members", uid), { lastSeen: now, sharing: true }, { merge: true });
   appendTrail(lat, lng, now);
   checkGeofences(lat, lng);
   if (navigator.getBattery) {
     navigator.getBattery().then(function (b) {
-      circleDoc().collection("locations").doc(uid).set({ battery: Math.round(b.level * 100) }, { merge: true });
+      setDoc(doc(circleDoc(), "locations", uid), { battery: Math.round(b.level * 100) }, { merge: true });
     }).catch(function () {});
   }
 }
@@ -471,7 +483,7 @@ function appendTrail(lat, lng, now) {
   pts.push({ lat: lat, lng: lng, ts: now });
   pts = pts.slice(-100);
   trails[uid] = pts;
-  circleDoc().collection("trails").doc(uid).set({ points: pts }, { merge: true });
+  setDoc(doc(circleDoc(), "trails", uid), { points: pts }, { merge: true });
   drawTrail(uid);
 }
 
@@ -495,10 +507,10 @@ function checkGeofences(lat, lng) {
     var key = "gf_" + id, prev = LS.get(key);
     var state = inside ? "in" : "out";
     if (prev && prev !== state) {
-      circleDoc().collection("alerts").add({
+      addDoc(collection(circleDoc(), "alerts"), {
         type: inside ? "arrival" : "departure",
         memberUid: uid, memberName: myName, placeName: p.name,
-        lat: lat, lng: lng, createdAt: firebase.firestore.FieldValue.serverTimestamp()
+        lat: lat, lng: lng, createdAt: serverTimestamp()
       });
     }
     LS.set(key, state);
@@ -514,7 +526,7 @@ function refreshPlacesList() {
   });
   el("placesList").innerHTML = html || '<p class="muted">Nenhum lugar ainda. Adicione a casa, a escola ou o trabalho.</p>';
   document.querySelectorAll("[data-del-place]").forEach(function (b) {
-    b.onclick = function () { circleDoc().collection("places").doc(b.getAttribute("data-del-place")).delete(); };
+    b.onclick = function () { deleteDoc(doc(circleDoc(), "places", b.getAttribute("data-del-place"))); };
   });
 }
 
@@ -568,9 +580,9 @@ function sendSos() {
   var pos = lastPos || (locations[uid] ? { lat: locations[uid].lat, lng: locations[uid].lng } : null);
   if (!pos) { alert("Ainda não temos a sua localização. Aguarde o GPS e tente de novo."); return; }
   if (!confirm("Enviar alerta de SOS para a família?")) return;
-  circleDoc().collection("alerts").add({
+  addDoc(collection(circleDoc(), "alerts"), {
     type: "sos", memberUid: uid, memberName: myName, placeName: "",
-    lat: pos.lat, lng: pos.lng, createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    lat: pos.lat, lng: pos.lng, createdAt: serverTimestamp()
   });
   var contact = LS.get("emergency") || "";
   if (!contact) {
@@ -595,14 +607,14 @@ function stopSharing() {
   sharing = false;
   try { if (window.AndroidBridge) AndroidBridge.stopSharing(); } catch (e) {}
   if (watchId !== null) { try { navigator.geolocation.clearWatch(watchId); } catch (e) {} watchId = null; }
-  if (uid && db) circleDoc().collection("members").doc(uid).set({ sharing: false }, { merge: true });
+  if (uid && db) setDoc(doc(circleDoc(), "members", uid), { sharing: false }, { merge: true });
   updateSharingUI();
 }
 function resumeSharing() {
   sharing = true;
   try { if (window.AndroidBridge) AndroidBridge.startSharing(); } catch (e) {}
   startWatching();
-  if (uid && db) circleDoc().collection("members").doc(uid).set({ sharing: true, lastSeen: Date.now() }, { merge: true });
+  if (uid && db) setDoc(doc(circleDoc(), "members", uid), { sharing: true, lastSeen: Date.now() }, { merge: true });
   updateSharingUI();
 }
 
@@ -623,11 +635,16 @@ el("circleBadge").onclick = function () {
   } else alert("Código do círculo: " + code);
 };
 el("sosBtn").onclick = sendSos;
+function withTimeout(promise, ms, msg) {
+  return Promise.race([promise, new Promise(function (_, rej) {
+    setTimeout(function () { rej(new Error(msg)); }, ms);
+  })]);
+}
 el("createCircleBtn").onclick = function () {
   var name = el("obName").value.trim();
   if (!name) { el("obError").textContent = "Digite o seu nome primeiro."; return; }
   el("obError").textContent = "Criando círculo…";
-  createCircle(name).catch(function (e) { el("obError").textContent = "Erro: " + e.message; });
+  withTimeout(createCircle(name), 20000, "Sem resposta do servidor em 20 segundos. Verifique a internet e toque de novo.").catch(function (e) { el("obError").textContent = "Erro: " + e.message; });
 };
 el("joinCircleBtn").onclick = function () {
   var name = el("obName").value.trim();
@@ -635,13 +652,13 @@ el("joinCircleBtn").onclick = function () {
   if (!name) { el("obError").textContent = "Digite o seu nome primeiro."; return; }
   if (code.length !== 6) { el("obError").textContent = "O código tem 6 letras/números."; return; }
   el("obError").textContent = "Entrando no círculo…";
-  joinCircle(code, name).catch(function (e) { el("obError").textContent = "Erro: " + e.message; });
+  withTimeout(joinCircle(code, name), 20000, "Sem resposta do servidor em 20 segundos. Verifique a internet e toque de novo.").catch(function (e) { el("obError").textContent = "Erro: " + e.message; });
 };
 el("saveNameBtn").onclick = function () {
   var name = el("myNameInput").value.trim();
   if (!name) return;
   myName = name; LS.set("name", name);
-  if (uid && db) circleDoc().collection("members").doc(uid).set({ name: name }, { merge: true });
+  if (uid && db) setDoc(doc(circleDoc(), "members", uid), { name: name }, { merge: true });
   alert("Nome salvo.");
 };
 el("saveEmergencyBtn").onclick = function () {
@@ -659,9 +676,9 @@ el("leaveCircleBtn").onclick = function () {
   if (!confirm("Sair do círculo? Você vai parar de compartilhar e sumir do mapa da família.")) return;
   stopSharing();
   if (uid && db) {
-    circleDoc().collection("members").doc(uid).delete();
-    circleDoc().collection("locations").doc(uid).delete();
-    circleDoc().collection("trails").doc(uid).delete();
+    deleteDoc(doc(circleDoc(), "members", uid));
+    deleteDoc(doc(circleDoc(), "locations", uid));
+    deleteDoc(doc(circleDoc(), "trails", uid));
   }
   LS.del("circle"); LS.del("name");
   setTimeout(function () { location.reload(); }, 500);
@@ -706,9 +723,9 @@ el("placeSaveBtn").onclick = function () {
   var radius = parseInt(el("placeRadius").value, 10);
   if (!name) { alert("Dê um nome ao lugar."); return; }
   if (!addingPlace || addingPlace.lat == null) { alert("Toque no mapa para marcar o lugar, ou busque o endereço."); return; }
-  circleDoc().collection("places").add({
+  addDoc(collection(circleDoc(), "places"), {
     name: name, lat: addingPlace.lat, lng: addingPlace.lng, radius: radius,
-    createdBy: uid, createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    createdBy: uid, createdAt: serverTimestamp()
   }).then(function () {
     el("addPlaceForm").classList.add("hidden");
     el("placeName").value = ""; el("placeSearch").value = ""; el("placeSearchResults").innerHTML = "";
